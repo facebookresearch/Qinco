@@ -6,6 +6,7 @@
 
 import json
 import math
+import platform
 from pathlib import Path
 
 import faiss
@@ -31,6 +32,24 @@ from .search_utils import (
     reconstruct_from_fixed_codebooks,
     show_mem,
 )
+
+
+def _get_cpu_model():
+    """Best-effort CPU model description, portable across platforms.
+
+    On Linux this returns the first "model name" line from /proc/cpuinfo. On
+    other platforms (or when no such line is present), it falls back to the
+    platform's own processor description so that search tasks can run without
+    requiring a Linux-only procfs file.
+    """
+    try:
+        with open("/proc/cpuinfo", "r") as f:
+            for line in f:
+                if "model name" in line:
+                    return line.strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown"
 
 
 def load_encoded_trainset(cfg):
@@ -291,7 +310,10 @@ def sort_experiments_pareto_front(op, experiments):
         for p2 in PARETO_FRONT_SETTINGS:
             dist = sum(
                 [
-                    abs(math.log2(max(1, p2[key])) - math.log2(max(1, cur_p[key])))
+                    abs(
+                        math.log2(max(1, p2[key]))
+                        - math.log2(max(1, cur_p.get(key, 1)))
+                    )
                     for key in p2.keys()
                 ]
             )
@@ -624,9 +646,7 @@ class BaseSearchTask(BaseTask):
 
     def init_config(self):
         super().init_config()
-        self.cfg._cpu_model = [
-            l for l in open("/proc/cpuinfo", "r") if "model name" in l
-        ][0]
+        self.cfg._cpu_model = _get_cpu_model()
 
         self.cfg._cuda_devices = [
             torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())
